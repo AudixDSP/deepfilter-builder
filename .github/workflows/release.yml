@@ -1,0 +1,153 @@
+name: Release DeepFilter Bundle
+
+run-name: Release ${{ inputs.tag || github.ref_name || 'manual-build' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release version tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build Windows x64 DLL & Release
+    runs-on: windows-latest
+
+    steps:
+      # ── 0. Determine version tag ──────────────────────────────────────────
+      - name: Determine Version Tag
+        id: vars
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${{ github.ref_name }}"
+          fi
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          echo "Building release: $TAG"
+
+      # ── 1. Checkout upstream DeepFilterNet source ─────────────────────────
+      - name: Checkout DeepFilterNet Upstream
+        uses: actions/checkout@v4
+        with:
+          repository: 'Rikorose/DeepFilterNet'
+
+      # ── 2. Install Rust stable toolchain ─────────────────────────────────
+      - name: Setup Stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      # ── 3. Cache Cargo registry & build artifacts ─────────────────────────
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      # ── 4. Build the C-API shared library (DLL) ───────────────────────────
+      - name: Build C-API Shared Library
+        shell: bash
+        run: |
+          cargo build --release -p deep_filter --features "capi,tract"
+
+      # ── 5. Generate C header via cbindgen ─────────────────────────────────
+      - name: Install cbindgen
+        shell: bash
+        run: cargo install cbindgen --locked
+
+      - name: Generate C Header (deep_filter.h)
+        shell: bash
+        run: |
+          cbindgen \
+            --crate deep_filter \
+            --config libDF/cbindgen.toml 2>/dev/null \
+            --output deep_filter.h \
+            || cbindgen \
+                --lang C \
+                --crate deep_filter \
+                --output deep_filter.h
+
+      # ── 6. Assemble the runtime package ───────────────────────────────────
+      - name: Assemble Runtime Package
+        shell: bash
+        run: |
+          mkdir -p dist/lib dist/include dist/models
+
+          # 1. Collect Binaries and Libraries
+          cp target/release/df.dll dist/lib/df.dll
+          cp target/release/df.lib dist/lib/df.lib 2>/dev/null || true
+
+          # 2. Collect C Headers
+          cp deep_filter.h dist/include/deep_filter.h
+
+          # 3. Collect Pretrained Models
+          echo "Collecting DeepFilterNet3 models..."
+          if [ -f "models/DeepFilterNet3_onnx.tar.gz" ]; then
+            cp models/DeepFilterNet3_onnx.tar.gz dist/models/DeepFilterNet3.tar.gz
+          else
+            curl -L -o dist/models/DeepFilterNet3.tar.gz "https://raw.githubusercontent.com/Rikorose/DeepFilterNet/main/models/DeepFilterNet3_onnx.tar.gz"
+          fi
+
+          if [ -f "models/DeepFilterNet3_ll_onnx.tar.gz" ]; then
+            cp models/DeepFilterNet3_ll_onnx.tar.gz dist/models/DeepFilterNet3-LL.tar.gz
+          else
+            curl -L -o dist/models/DeepFilterNet3-LL.tar.gz "https://raw.githubusercontent.com/Rikorose/DeepFilterNet/main/models/DeepFilterNet3_ll_onnx.tar.gz"
+          fi
+
+          # 4. Package Documentation
+          cat > dist/README.md << 'EOF'
+          # DeepFilterNet — Windows x64 Native Bundle
+
+          Precompiled native C-API bundle for DeepFilterNet noise suppression.
+
+          Source: https://github.com/AudixDSP/deepfilter-builder
+
+          ## Contents
+
+          | Path | Description |
+          |---|---|
+          | `lib/df.dll` | DeepFilterNet C-API shared library (Windows x64) |
+          | `lib/df.lib` | Import library for C/C++ linkers |
+          | `include/deep_filter.h` | C function declarations |
+          | `models/DeepFilterNet3.tar.gz` | Standard model weights |
+          | `models/DeepFilterNet3-LL.tar.gz` | Low-latency model (zero lookahead) |
+          EOF
+
+          # 5. Create Archive & Checksums
+          cd dist
+          7z a -tzip ../deepfilter-windows-x64.zip *
+          cd ..
+          sha256sum deepfilter-windows-x64.zip > SHA256SUMS.txt
+
+          echo "--- Release artifacts created successfully ---"
+          ls -lh deepfilter-windows-x64.zip SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      # ── 7. Publish GitHub Release ─────────────────────────────────────────
+      - name: Publish GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          TAG="${{ steps.vars.outputs.tag }}"
+          gh release create "$TAG" \
+            deepfilter-windows-x64.zip \
+            SHA256SUMS.txt \
+            --repo "${{ github.repository }}" \
+            --title "DeepFilterNet ($TAG)" \
+            --notes "Precompiled native C-API bundle including shared library, import library, headers, and pretrained models."

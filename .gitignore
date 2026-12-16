@@ -1,0 +1,13 @@
+# Build & Target artifacts
+target/
+dist/
+*.tar.gz
+*.zip
+
+# OS and Editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.bak
+.idea/
+.vscode/
