@@ -87,4 +87,9 @@ git push origin v1.0.0
 
 - **Releases:** [AudixDSP/deepfilter-builder Releases](https://github.com/AudixDSP/deepfilter-builder/releases)
 - **Upstream Repository:** [Rikorose/DeepFilterNet](https://github.com/Rikorose/DeepFilterNet)
-- **License:** MIT / Apache-2.0
+- **Upstream License:** MIT / Apache-2.0
+
+## License
+
+Build scripts and CI workflows in this repository are licensed under the [MIT License](./LICENSE).  
+Upstream DeepFilterNet retains its original **MIT / Apache-2.0** licenses.
